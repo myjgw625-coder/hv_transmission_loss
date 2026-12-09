@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>高壓輸電物理原理：為何高壓能減少傳輸損耗？</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #1e293b;
+    --text: #f8fafc;
+    --sub: #94a3b8;
+    --good: #10b981;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif; }
+  body {
+    margin: 0; padding: 20px; background: var(--bg); color: var(--text);
+    display: flex; flex-direction: column; align-items: center;
+  }
+  h1 { font-size: 1.45rem; margin: 0 0 6px 0; text-align: center; }
+  .subtitle { color: var(--sub); font-size: 0.95rem; margin: 0 0 20px 0; text-align: center; }
+
+  .control-panel {
+    background: var(--panel); padding: 18px 25px; border-radius: 14px;
+    width: 100%; max-width: 920px; margin-bottom: 18px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 15px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.4);
+  }
+  .slider-group { flex: 1; min-width: 280px; }
+  .slider-header { display: flex; justify-content: space-between; margin-bottom: 8px; font-weight: bold; }
+  input[type="range"] { width: 100%; accent-color: var(--good); cursor: pointer; height: 8px; }
+  
+  .preset-btns { display: flex; gap: 8px; }
+  button {
+    padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer;
+    background: #334155; color: var(--text); font-weight: bold; font-size: 0.85rem; transition: 0.2s;
+  }
+  button:hover { background: #475569; }
+  button.highlight { background: var(--good); color: #052e16; }
+
+  .canvas-box {
+    background: var(--panel); padding: 15px; border-radius: 16px;
+    width: 100%; max-width: 920px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+  canvas { width: 100%; height: auto; display: block; background: #060a14; border-radius: 10px; }
+
+  .formula-bar {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px; width: 100%; max-width: 920px; margin-top: 18px;
+  }
+  .stat-card {
+    background: var(--panel); padding: 15px; border-radius: 12px;
+    border-top: 4px solid var(--good);
+  }
+  .stat-card .label { font-size: 0.85rem; color: var(--sub); }
+  .stat-card .value { font-size: 1.4rem; font-weight: bold; margin: 5px 0; }
+  .stat-card .formula { font-size: 0.8rem; color: #cbd5e1; font-family: monospace; background: #0f172a; padding: 4px 8px; border-radius: 4px; display: inline-block; }
+</style>
+</head>
+<body>
+
+  <h1>高壓輸電物理實驗：電壓越高，路上浪費越少</h1>
+  <p class="subtitle">固定發電端輸出總功率 <strong>1,000 kW (1MW)</strong>，觀察調整輸送電壓時，電流與電線發熱損耗的劇烈變化</p>
+
+  <div class="control-panel">
+    <div class="slider-group">
+      <div class="slider-header">
+        <span>⚡ 調整輸送電壓 (V)：</span>
+        <span id="voltDisplay" style="color:#10b981; font-size:1.2rem;">800 V</span>
+      </div>
+      <input type="range" id="voltSlider" min="100" max="800" step="20" value="800" oninput="setVoltage(this.value)">
+    </div>
+    <div class="preset-btns">
+      <button onclick="setVoltage(100)">100V (低壓高損耗)</button>
+      <button onclick="setVoltage(400)">400V (中壓)</button>
+      <button class="highlight" onclick="setVoltage(800)">800V (高壓低損耗)</button>
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="lossCanvas" width="890" height="410"></canvas>
+  </div>
+
+  <div class="formula-bar">
+    <div class="stat-card" style="border-color: #38bdf8;">
+      <div class="label">1. 線上流動電流 (I)</div>
+      <div class="value" id="valCurrent">1,250 A</div>
+      <div class="formula">I = P / V (功率 ÷ 電壓)</div>
+    </div>
+    <div class="stat-card" style="border-color: #ef4444;">
+      <div class="label">2. 電線發熱損耗功率 (P_loss)</div>
+      <div class="value" id="valLoss" style="color:#10b981;">15.6 kW (1.6%)</div>
+      <div class="formula">P_loss = I² × R (電流平方成正比)</div>
+    </div>
+    <div class="stat-card" style="border-color: #f59e0b;">
+      <div class="label">3. 終端實際收到電力</div>
+      <div class="value" id="valDelivered">984.4 kW</div>
+      <div class="formula">P_out = 1000kW - P_loss</div>
+    </div>
+    <div class="stat-card" style="border-color: #a855f7;">
+      <div class="label">4. 損耗倍數比較 (以800V為基準)</div>
+      <div class="value" id="valRatio">1.0 倍</div>
+      <div class="formula">電壓降為 1/N → 損耗暴增 N² 倍</div>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById('lossCanvas');
+const ctx = canvas.getContext('2d');
+
+const TOTAL_POWER = 1000000; // 1,000 kW = 1,000,000 W
+const LINE_RESISTANCE = 0.01; // 假設線路總電阻 R = 0.01 歐姆 (便於直觀觀察變化)
+let voltage = 800;
+let electrons = [];
+let heatWaves = [];
+
+function setVoltage(v) {
+  voltage = parseInt(v);
+  document.getElementById('voltSlider').value = voltage;
+  document.getElementById('voltDisplay').innerText = voltage + ' V';
+  updateStats();
+  rebuildParticles();
+}
+
+function getPhysics() {
+  const current = TOTAL_POWER / voltage; // I = P / V
+  const lossWatts = Math.min(TOTAL_POWER * 0.95, current * current * LINE_RESISTANCE); // P_loss = I^2 * R
+  const lossKW = lossWatts / 1000;
+  const deliveredKW = (TOTAL_POWER - lossWatts) / 1000;
+  const efficiency = (deliveredKW / 1000) * 100;
+  const baseLoss = Math.pow(TOTAL_POWER / 800, 2) * LINE_RESISTANCE;
+  const ratio = lossWatts / baseLoss;
+  return { current, lossKW, deliveredKW, efficiency, ratio };
+}
+
+function updateStats() {
+  const p = getPhysics();
+  document.getElementById('valCurrent').innerText = Math.round(p.current).toLocaleString() + ' A';
+  
+  const lossPct = ((p.lossKW / 1000) * 100).toFixed(1);
+  const lossEl = document.getElementById('valLoss');
+  lossEl.innerText = `${p.lossKW.toFixed(1)} kW (${lossPct}%)`;
+  lossEl.style.color = p.lossKW > 150 ? '#ef4444' : (p.lossKW > 50 ? '#f59e0b' : '#10b981');
+
+  document.getElementById('valDelivered').innerText = `${p.deliveredKW.toFixed(1)} kW (${p.efficiency.toFixed(1)}%)`;
+  document.getElementById('valRatio').innerText = `${p.ratio.toFixed(1)} 倍`;
+}
+
+function rebuildParticles() {
+  const p = getPhysics();
+  // 電子數量代表電流大小 (I)
+  const count = Math.min(140, Math.max(12, Math.round(p.current / 75)));
+  electrons = [];
+  for (let i = 0; i < count; i++) {
+    electrons.push({
+      x: 185 + (i / count) * 480,
+      yOffset: (Math.random() - 0.5) * 18,
+      speed: Math.min(6.5, 1.5 + (p.current / 2200))
+    });
+  }
+}
+
+function drawRoundedBox(x, y, w, h, color, title, sub1, sub2) {
+  ctx.fillStyle = '#1e293b';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 15px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(title, x + w/2, y + 32);
+
+  ctx.fillStyle = color;
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(sub1, x + w/2, y + 60);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px sans-serif';
+  ctx.fillText(sub2, x + w/2, y + 84);
+}
+
+function animate() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const p = getPhysics();
+  const lossRatio = Math.min(1, p.lossKW / 650); // 用於控制發熱紅光強度
+
+  // 1. 畫傳輸電纜與發熱光暈 (I^2 R)
+  const wireY = 185;
+  if (lossRatio > 0.03) {
+    const glowGrad = ctx.createLinearGradient(185, wireY - 45, 185, wireY + 45);
+    glowGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+    glowGrad.addColorStop(0.5, `rgba(239, 68, 68, ${0.15 + lossRatio * 0.65})`);
+    glowGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(185, wireY - 45, 480, 90);
+  }
+
+  // 電線本體 (低壓高電流時線色變紅熱)
+  ctx.strokeStyle = lossRatio > 0.3 ? '#dc2626' : (lossRatio > 0.08 ? '#d97706' : '#475569');
+  ctx.lineWidth = 26;
+  ctx.beginPath();
+  ctx.moveTo(185, wireY);
+  ctx.lineTo(665, wireY);
+  ctx.stroke();
+
+  // 2. 產生往上飄散的廢熱粒子 (代表電能變成熱能浪費掉)
+  if (Math.random() < lossRatio * 0.85) {
+    heatWaves.push({
+      x: 200 + Math.random() * 450,
+      y: wireY - 14,
+      vy: 0.8 + Math.random() * 1.2,
+      alpha: 0.9,
+      size: 12 + lossRatio * 10
+    });
+  }
+
+  heatWaves.forEach((h, idx) => {
+    h.y -= h.vy;
+    h.alpha -= 0.015;
+    ctx.fillStyle = `rgba(248, 113, 113, ${Math.max(0, h.alpha)})`;
+    ctx.font = `bold ${Math.round(h.size)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('♨', h.x, h.y);
+    if (h.alpha <= 0) heatWaves.splice(idx, 1);
+  });
+
+  // 3. 畫電子流 (電流 I)
+  electrons.forEach(e => {
+    e.x += e.speed;
+    if (e.x > 665) e.x = 185;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(e.x, wireY + e.yOffset, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 4. 左右兩端設備方塊
+  drawRoundedBox(25, 130, 160, 110, '#38bdf8', '電源端 (輸入)', '總輸出: 1,000 kW', `升壓至 ${voltage} V`);
+  
+  const destColor = p.efficiency > 90 ? '#10b981' : (p.efficiency > 70 ? '#f59e0b' : '#ef4444');
+  drawRoundedBox(665, 130, 200, 110, destColor, '終端負載 (機櫃)', `實得: ${p.deliveredKW.toFixed(1)} kW`, `傳輸效率: ${p.efficiency.toFixed(1)}%`);
+
+  // 5. 線路狀態文字標示
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText(`線上電流 I = ${Math.round(p.current).toLocaleString()} A（藍色圓點密度）`, 425, 125);
+
+  if (p.lossKW > 30) {
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillText(`🔥 途中發熱浪費掉 ${p.lossKW.toFixed(1)} kW 的電力！`, 425, 255);
+  } else {
+    ctx.fillStyle = '#6ee7b7';
+    ctx.fillText(`✅ 高壓低電流：途中僅損耗 ${p.lossKW.toFixed(1)} kW，幾乎無熱浪費`, 425, 255);
+  }
+
+  // 6. 底部能量分配長條圖 (視覺化 1000kW 的去向)
+  const barX = 185, barY = 315, barW = 480, barH = 28;
+  const goodW = barW * (p.deliveredKW / 1000);
+  const lossW = barW - goodW;
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('1,000 kW 總電力去向比例：', barX, barY - 10);
+
+  // 實得綠色條
+  ctx.fillStyle = '#10b981';
+  ctx.fillRect(barX, barY, goodW, barH);
+  // 損耗紅色條
+  ctx.fillStyle = '#ef4444';
+  ctx.fillRect(barX + goodW, barY, lossW, barH);
+
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(barX, barY, barW, barH);
+
+  // 長條圖內部文字
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 12px sans-serif';
+  ctx.textAlign = 'center';
+  if (goodW > 95) ctx.fillText(`有效送達 ${p.efficiency.toFixed(1)}%`, barX + goodW / 2, barY + 18);
+  if (lossW > 75) ctx.fillText(`熱損耗 ${((p.lossKW/1000)*100).toFixed(1)}%`, barX + goodW + lossW / 2, barY + 18);
+
+  requestAnimationFrame(animate);
+}
+
+updateStats();
+rebuildParticles();
+animate();
+</script>
+</body>
+</html>
